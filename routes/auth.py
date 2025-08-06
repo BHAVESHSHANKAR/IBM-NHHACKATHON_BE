@@ -50,12 +50,19 @@ def signup():
         db.session.commit()
         
         # Generate JWT token
+        jwt_secret = os.getenv('JWT_TOKEN')
+        if not jwt_secret:
+            return jsonify({
+                'success': False,
+                'message': 'Server configuration error'
+            }), 500
+            
         token = jwt.encode({
             'user_id': new_user.id,
             'email': new_user.email,
             'role': new_user.role.value,
             'exp': datetime.utcnow() + timedelta(days=7)
-        }, os.getenv('JWT_TOKEN'), algorithm='HS256')
+        }, jwt_secret, algorithm='HS256')
         
         # Send welcome email
         email_service = EmailService()
@@ -115,12 +122,19 @@ def login():
             }), 401
         
         # Generate JWT token
+        jwt_secret = os.getenv('JWT_TOKEN')
+        if not jwt_secret:
+            return jsonify({
+                'success': False,
+                'message': 'Server configuration error'
+            }), 500
+            
         token = jwt.encode({
             'user_id': user.id,
             'email': user.email,
             'role': user.role.value,
             'exp': datetime.utcnow() + timedelta(days=7)
-        }, os.getenv('JWT_TOKEN'), algorithm='HS256')
+        }, jwt_secret, algorithm='HS256')
         
         return jsonify({
             'success': True,

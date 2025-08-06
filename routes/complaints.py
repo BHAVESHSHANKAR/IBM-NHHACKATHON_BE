@@ -54,6 +54,16 @@ def token_required(f):
 def submit_complaint(current_user_id, current_user_role):
     """Submit a new complaint with optional file attachments"""
     try:
+        # Debug: Check environment variables
+        jwt_token = os.getenv('JWT_TOKEN')
+        neon_uri = os.getenv('NEON_URI')
+        
+        if not jwt_token:
+            print("⚠️ JWT_TOKEN environment variable is not set")
+        if not neon_uri:
+            print("⚠️ NEON_URI environment variable is not set")
+        
+        print(f"Debug: current_user_id={current_user_id}, current_user_role={current_user_role}")
         # Only students and faculty can submit complaints
         if current_user_role not in ['student', 'faculty']:
             return jsonify({
@@ -79,7 +89,13 @@ def submit_complaint(current_user_id, current_user_role):
             }), 400
         
         # Use ML service to classify the complaint
-        category, priority = ml_service.classify_user_query(f"{title} {description}")
+        try:
+            category, priority = ml_service.classify_user_query(f"{title} {description}")
+        except Exception as e:
+            print(f"ML classification error: {e}")
+            # Fallback to default values
+            category = "Technical"
+            priority = "medium"
         
         # Create complaint
         complaint = Complaint(
@@ -90,8 +106,16 @@ def submit_complaint(current_user_id, current_user_role):
             priority=priority
         )
         
-        db.session.add(complaint)
-        db.session.flush()  # Get the complaint ID
+        try:
+            db.session.add(complaint)
+            db.session.flush()  # Get the complaint ID
+        except Exception as e:
+            print(f"Database error adding complaint: {e}")
+            db.session.rollback()
+            return jsonify({
+                'success': False,
+                'message': 'Database error occurred'
+            }), 500
         
         # Handle file attachments
         uploaded_files = []
@@ -100,33 +124,49 @@ def submit_complaint(current_user_id, current_user_role):
             
             for file in files:
                 if file and file.filename:
-                    # Upload to Cloudinary
-                    upload_result = cloudinary_service.upload_file(file, folder="complaints")
-                    
-                    if upload_result['success']:
-                        # Create attachment record
-                        attachment = ComplaintAttachment(
-                            complaint_id=complaint.id,
-                            filename=upload_result['data']['filename'],
-                            original_filename=upload_result['data']['original_filename'],
-                            file_url=upload_result['data']['file_url'],
-                            file_type=upload_result['data']['file_type'],
-                            file_size=upload_result['data']['file_size'],
-                            cloudinary_public_id=upload_result['data']['cloudinary_public_id']
-                        )
+                    try:
+                        # Upload to Cloudinary
+                        upload_result = cloudinary_service.upload_file(file, folder="complaints")
                         
-                        db.session.add(attachment)
-                        uploaded_files.append(upload_result['data'])
-                    else:
-                        # If any file upload fails, rollback and return error
+                        if upload_result['success']:
+                            # Create attachment record
+                            attachment = ComplaintAttachment(
+                                complaint_id=complaint.id,
+                                filename=upload_result['data']['filename'],
+                                original_filename=upload_result['data']['original_filename'],
+                                file_url=upload_result['data']['file_url'],
+                                file_type=upload_result['data']['file_type'],
+                                file_size=upload_result['data']['file_size'],
+                                cloudinary_public_id=upload_result['data']['cloudinary_public_id']
+                            )
+                            
+                            db.session.add(attachment)
+                            uploaded_files.append(upload_result['data'])
+                        else:
+                            # If any file upload fails, rollback and return error
+                            db.session.rollback()
+                            return jsonify({
+                                'success': False,
+                                'message': f"File upload failed: {upload_result['error']}"
+                            }), 400
+                    except Exception as e:
+                        print(f"File upload error: {e}")
                         db.session.rollback()
                         return jsonify({
                             'success': False,
-                            'message': f"File upload failed: {upload_result['error']}"
-                        }), 400
+                            'message': 'File upload error occurred'
+                        }), 500
         
         # Commit the transaction
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception as e:
+            print(f"Database commit error: {e}")
+            db.session.rollback()
+            return jsonify({
+                'success': False,
+                'message': 'Database commit error occurred'
+            }), 500
         
         # Get user details for email
         user = User.query.get(current_user_id)
@@ -135,34 +175,39 @@ def submit_complaint(current_user_id, current_user_role):
         complaint_data = complaint.to_dict()
         complaint_data['attachments'] = [att.to_dict() for att in complaint.attachments]
         
-        # Generate PDF
-        pdf_generator = ComplaintPDFGenerator()
-        pdf_data = pdf_generator.generate_complaint_pdf(complaint_data)
-        
-        # Send emails
+        # Generate PDF and send emails (optional - don't fail if this fails)
         try:
-            # Send confirmation to user
-            email_service.send_complaint_confirmation_to_user(
-                complaint_data, pdf_data, user.email
-            )
+            # Generate PDF
+            pdf_generator = ComplaintPDFGenerator()
+            pdf_data = pdf_generator.generate_complaint_pdf(complaint_data)
             
-            # Send notification to all admins in database
-            admins = Admin.query.all()
-            for admin in admins:
-                try:
-                    email_service.send_complaint_notification_to_admin(
-                        complaint_data, pdf_data, admin.email
-                    )
-                    print(f"✅ Notification sent to admin: {admin.email}")
-                except Exception as admin_email_error:
-                    print(f"❌ Failed to send email to admin {admin.email}: {str(admin_email_error)}")
-            
-            if not admins:
-                print("⚠️ No admins found in database - no admin notifications sent")
-            
+            # Send emails
+            try:
+                # Send confirmation to user
+                email_service.send_complaint_confirmation_to_user(
+                    complaint_data, pdf_data, user.email
+                )
+                
+                # Send notification to all admins in database
+                admins = Admin.query.all()
+                for admin in admins:
+                    try:
+                        email_service.send_complaint_notification_to_admin(
+                            complaint_data, pdf_data, admin.email
+                        )
+                        print(f"✅ Notification sent to admin: {admin.email}")
+                    except Exception as admin_email_error:
+                        print(f"❌ Failed to send email to admin {admin.email}: {str(admin_email_error)}")
+                
+                if not admins:
+                    print("⚠️ No admins found in database - no admin notifications sent")
+                
+            except Exception as e:
+                print(f"Email sending failed: {str(e)}")
+                # Don't fail the complaint submission if email fails
         except Exception as e:
-            print(f"Email sending failed: {str(e)}")
-            # Don't fail the complaint submission if email fails
+            print(f"PDF generation failed: {str(e)}")
+            # Don't fail the complaint submission if PDF generation fails
         
         return jsonify({
             'success': True,

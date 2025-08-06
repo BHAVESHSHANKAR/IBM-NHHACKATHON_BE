@@ -148,6 +148,42 @@ def chatbot_status():
             'error': str(e)
         }), 500
 
+@chatbot_bp.route('/check-status', methods=['GET'])
+@token_optional
+def check_status(current_user_id, current_user_role):
+    """Check complaint status by ticket ID"""
+    try:
+        ticket_id = request.args.get('ticket_id')
+        
+        if not ticket_id:
+            return jsonify({
+                'success': False,
+                'message': 'Ticket ID is required'
+            }), 400
+        
+        # Simulate a user message with the ticket ID
+        user_message = f"What's the status of ticket {ticket_id}?"
+        
+        # Process with chatbot
+        response = gemini_chatbot.process_user_message(user_message, current_user_id)
+        
+        return jsonify({
+            'success': response['success'],
+            'ticket_id': ticket_id,
+            'message': response['message'],
+            'has_complaint_data': response.get('has_complaint_data', False),
+            'complaint_data': response.get('complaint_data'),
+            'user_authenticated': current_user_id is not None,
+            'timestamp': datetime.now().isoformat()
+        }), 200
+        
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': 'Internal server error',
+            'error': str(e)
+        }), 500
+
 @chatbot_bp.route('/quick-status/<ticket_id>', methods=['GET'])
 @token_optional
 def quick_status_check(current_user_id, current_user_role, ticket_id):

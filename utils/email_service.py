@@ -128,7 +128,7 @@ class EmailService:
                         </h2>
                         
                         <div style="background-color: #d5f4e6; padding: 20px; border-radius: 5px; margin: 20px 0; border-left: 4px solid #27ae60;">
-                            <h3 style="color: #27ae60; margin-top: 0;">✅ Your complaint has been received!</h3>
+                            <h3 style="color: #155724; margin-top: 0;">✅ Your complaint has been received!</h3>
                             <p style="margin: 0;">
                                 Thank you for submitting your complaint. We have received your request and our team will review it shortly.
                             </p>
@@ -387,28 +387,130 @@ class EmailService:
         if not attachments:
             return ""
         
-        attachments_html = """
-        <div style="background-color: #e8f4f8; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            <h4 style="color: #2c3e50; margin-top: 0;">📎 Attachments:</h4>
+        html = """
+        <div style="background-color: #fff; padding: 20px; border: 1px solid #ddd; border-radius: 5px; margin-top: 20px;">
+            <h4 style="color: #2c3e50; margin-top: 0;">Attachments:</h4>
             <ul style="margin: 0; padding-left: 20px;">
         """
         
         for attachment in attachments:
-            attachments_html += f"""
-                <li style="margin: 5px 0;">
+            html += f"""
+                <li style="margin-bottom: 5px;">
                     <a href="{attachment['file_url']}" style="color: #3498db; text-decoration: none;">
-                        {attachment['original_filename']}
-                    </a> 
-                    <span style="color: #7f8c8d; font-size: 12px;">({attachment['file_type']})</span>
+                        📎 {attachment['original_filename']}
+                    </a>
+                    <span style="color: #7f8c8d; font-size: 12px; margin-left: 10px;">
+                        ({attachment['file_type']}, {self._format_file_size(attachment['file_size'])})
+                    </span>
                 </li>
             """
         
-        attachments_html += """
+        html += """
             </ul>
         </div>
         """
-        
-        return attachments_html
+        return html
+    
+    def _format_file_size(self, size_bytes):
+        """Format file size in human readable format"""
+        if size_bytes == 0:
+            return "0B"
+        size_names = ["B", "KB", "MB", "GB"]
+        i = 0
+        while size_bytes >= 1024 and i < len(size_names) - 1:
+            size_bytes /= 1024.0
+            i += 1
+        return f"{size_bytes:.1f}{size_names[i]}"
+    
+    def send_feedback_notification(self, complaint, feedback):
+        """Send feedback notification to admin"""
+        try:
+            subject = f"Feedback Received - {complaint.ticket_id}"
+            
+            # Generate star rating HTML
+            stars_html = ""
+            for i in range(1, 6):
+                if i <= feedback.rating:
+                    stars_html += "⭐"
+                else:
+                    stars_html += "☆"
+            
+            # HTML email body
+            html_body = f"""
+            <html>
+                <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                    <div style="max-width: 600px; margin: 0 auto; padding: 20px;">
+                        <h2 style="color: #2c3e50; border-bottom: 2px solid #3498db; padding-bottom: 10px;">
+                            Feedback Received
+                        </h2>
+                        
+                        <div style="background-color: #f8f9fa; padding: 20px; border-radius: 5px; margin: 20px 0;">
+                            <h3 style="color: #27ae60; margin-top: 0;">Complaint Details</h3>
+                            <table style="width: 100%; border-collapse: collapse;">
+                                <tr>
+                                    <td style="padding: 8px; font-weight: bold; width: 30%;">Ticket ID:</td>
+                                    <td style="padding: 8px;">{complaint.ticket_id}</td>
+                                </tr>
+                                <tr style="background-color: #ecf0f1;">
+                                    <td style="padding: 8px; font-weight: bold;">User:</td>
+                                    <td style="padding: 8px;">{complaint.user.name} ({complaint.user.email})</td>
+                                </tr>
+                                <tr>
+                                    <td style="padding: 8px; font-weight: bold;">Title:</td>
+                                    <td style="padding: 8px;">{complaint.title}</td>
+                                </tr>
+                                <tr style="background-color: #ecf0f1;">
+                                    <td style="padding: 8px; font-weight: bold;">Category:</td>
+                                    <td style="padding: 8px;"><span style="background-color: #3498db; color: white; padding: 2px 8px; border-radius: 3px;">{complaint.category.value}</span></td>
+                                </tr>
+                                <tr>
+                                    <td style="padding: 8px; font-weight: bold;">Status:</td>
+                                    <td style="padding: 8px;"><span style="background-color: #27ae60; color: white; padding: 2px 8px; border-radius: 3px;">{complaint.status.value}</span></td>
+                                </tr>
+                            </table>
+                        </div>
+                        
+                        <div style="background-color: #fff; padding: 20px; border: 1px solid #ddd; border-radius: 5px; margin: 20px 0;">
+                            <h4 style="color: #2c3e50; margin-top: 0;">User Feedback</h4>
+                            <div style="text-align: center; margin: 20px 0;">
+                                <div style="font-size: 24px; margin-bottom: 10px;">
+                                    {stars_html}
+                                </div>
+                                <div style="font-size: 18px; font-weight: bold; color: #2c3e50;">
+                                    {feedback.rating}/5 Stars
+                                </div>
+                            </div>
+                            {f'<p style="background-color: #f8f9fa; padding: 15px; border-left: 4px solid #3498db; margin: 0;"><strong>Comment:</strong> {feedback.feedback_text}</p>' if feedback.feedback_text else ''}
+                        </div>
+                        
+                        <div style="margin-top: 30px; padding: 20px; background-color: #2c3e50; color: white; text-align: center; border-radius: 5px;">
+                            <p style="margin: 0;">Thank you for your service! This feedback helps improve our complaint resolution process.</p>
+                            <p style="margin: 5px 0 0 0; font-size: 12px; opacity: 0.8;">
+                                This is an automated notification from the Complaint Management System.
+                            </p>
+                        </div>
+                    </div>
+                </body>
+            </html>
+            """
+            
+            # Get admin email from environment or use default
+            admin_email = os.getenv('ADMIN_EMAIL', os.getenv('EMAIL_USER'))
+            
+            # Create message
+            msg = Message(
+                subject=subject,
+                recipients=[admin_email],
+                html=html_body
+            )
+            
+            # Send email
+            self.mail.send(msg)
+            return True, "Feedback notification sent successfully"
+            
+        except Exception as e:
+            print(f"Error sending feedback notification: {str(e)}")
+            return False, f"Failed to send feedback notification: {str(e)}"
 
 # Global email service instance
 email_service = EmailService()

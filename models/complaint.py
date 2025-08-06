@@ -36,6 +36,9 @@ class Complaint(db.Model):
     # File attachments
     attachments = db.relationship('ComplaintAttachment', backref='complaint', lazy=True, cascade='all, delete-orphan')
     
+    # Feedback relationship
+    feedback = db.relationship('ComplaintFeedback', backref='complaint', uselist=False, lazy=True, cascade='all, delete-orphan')
+    
     # Timestamps
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -83,7 +86,8 @@ class Complaint(db.Model):
             'updated_at': self.updated_at.isoformat(),
             'resolved_at': self.resolved_at.isoformat() if self.resolved_at else None,
             'admin_response': self.admin_response,
-            'admin_id': self.admin_id
+            'admin_id': self.admin_id,
+            'feedback': self.feedback.to_dict() if self.feedback else None
         }
     
     def __repr__(self):
@@ -116,3 +120,30 @@ class ComplaintAttachment(db.Model):
     
     def __repr__(self):
         return f'<ComplaintAttachment {self.filename}>'
+
+class ComplaintFeedback(db.Model):
+    __tablename__ = 'complaint_feedback'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    complaint_id = db.Column(db.Integer, db.ForeignKey('complaints.id'), nullable=False, unique=True)
+    rating = db.Column(db.Integer, nullable=False)  # 1-5 stars
+    feedback_text = db.Column(db.Text, nullable=True)
+    submitted_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def __init__(self, complaint_id, rating, feedback_text=None):
+        self.complaint_id = complaint_id
+        self.rating = rating
+        self.feedback_text = feedback_text
+    
+    def to_dict(self):
+        """Convert feedback object to dictionary"""
+        return {
+            'id': self.id,
+            'complaint_id': self.complaint_id,
+            'rating': self.rating,
+            'feedback_text': self.feedback_text,
+            'submitted_at': self.submitted_at.isoformat()
+        }
+    
+    def __repr__(self):
+        return f'<ComplaintFeedback {self.complaint_id}>'

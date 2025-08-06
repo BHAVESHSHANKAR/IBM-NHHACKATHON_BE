@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify, current_app
-from models.complaint import Complaint, ComplaintAttachment, ComplaintStatus, ComplaintCategory, ComplaintPriority, db
+from models.complaint import Complaint, ComplaintAttachment, ComplaintFeedback, ComplaintStatus, ComplaintCategory, ComplaintPriority, db
 from models.user import User
 from models.admin import Admin
 from utils.cloudinary_service import cloudinary_service
@@ -596,6 +596,174 @@ def download_complaint_pdf(current_user_id, current_user_role, complaint_id):
                 'Content-Disposition': f'attachment; filename=complaint_{complaint.ticket_id}.pdf'
             }
         )
+        
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': 'Internal server error',
+            'error': str(e)
+        }), 500
+
+@complaints_bp.route('/<int:complaint_id>/feedback', methods=['POST'])
+@token_required
+def submit_feedback(current_user_id, current_user_role, complaint_id):
+    """Submit feedback for a resolved complaint"""
+    try:
+        complaint = Complaint.query.get_or_404(complaint_id)
+        
+        # Check if user owns this complaint
+        if complaint.user_id != current_user_id:
+            return jsonify({
+                'success': False,
+                'message': 'Access denied'
+            }), 403
+        
+        # Check if complaint is resolved or closed
+        if complaint.status not in [ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED]:
+            return jsonify({
+                'success': False,
+                'message': 'Feedback can only be submitted for resolved complaints'
+            }), 400
+        
+        # Check if feedback already exists
+        if complaint.feedback:
+            return jsonify({
+                'success': False,
+                'message': 'Feedback already submitted for this complaint'
+            }), 400
+        
+        data = request.json
+        rating = data.get('rating')
+        feedback_text = data.get('feedback_text', '').strip()
+        
+        # Validate rating
+        if not rating or not isinstance(rating, int) or rating < 1 or rating > 5:
+            return jsonify({
+                'success': False,
+                'message': 'Rating must be between 1 and 5'
+            }), 400
+        
+        # Create feedback
+        feedback = ComplaintFeedback(
+            complaint_id=complaint_id,
+            rating=rating,
+            feedback_text=feedback_text
+        )
+        
+        db.session.add(feedback)
+        db.session.commit()
+        
+        # Send email notification to admin
+        try:
+            email_service.send_feedback_notification(
+                complaint=complaint,
+                feedback=feedback
+            )
+        except Exception as e:
+            print(f"Failed to send feedback email: {e}")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Feedback submitted successfully',
+            'data': feedback.to_dict()
+        }), 201
+        
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({
+            'success': False,
+            'message': 'Internal server error',
+            'error': str(e)
+        }), 500
+
+@complaints_bp.route('/<int:complaint_id>/feedback', methods=['GET'])
+@token_required
+def get_feedback(current_user_id, current_user_role, complaint_id):
+    """Get feedback for a complaint"""
+    try:
+        complaint = Complaint.query.get_or_404(complaint_id)
+        
+        # Check permissions
+        if current_user_role in ['student', 'faculty']:
+            if complaint.user_id != current_user_id:
+                return jsonify({
+                    'success': False,
+                    'message': 'Access denied'
+                }), 403
+        
+        if complaint.feedback:
+            return jsonify({
+                'success': True,
+                'message': 'Feedback retrieved successfully',
+                'data': complaint.feedback.to_dict()
+            }), 200
+        else:
+            return jsonify({
+                'success': True,
+                'message': 'No feedback found',
+                'data': None
+            }), 200
+        
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': 'Internal server error',
+            'error': str(e)
+        }), 500
+
+@complaints_bp.route('/community', methods=['GET'])
+@token_required
+def get_community_complaints(current_user_id, current_user_role):
+    """Get recent complaints for community view (anonymized)"""
+    try:
+        page = request.args.get('page', 1, type=int)
+        per_page = request.args.get('per_page', 10, type=int)
+        
+        # Get recent resolved/closed complaints
+        complaints = Complaint.query.filter(
+            Complaint.status.in_([ComplaintStatus.RESOLVED, ComplaintStatus.CLOSED])
+        ).order_by(Complaint.resolved_at.desc()).paginate(
+            page=page, per_page=per_page, error_out=False
+        )
+        
+        # Anonymize the complaints
+        anonymized_complaints = []
+        for complaint in complaints.items:
+            # Create anonymous user info
+            user_name = complaint.user.name if complaint.user else "Anonymous"
+            anonymous_name = f"User{complaint.user_id}" if complaint.user_id else "Anonymous"
+            
+            complaint_data = {
+                'id': complaint.id,
+                'ticket_id': complaint.ticket_id,
+                'title': complaint.title,
+                'description': complaint.description,
+                'category': complaint.category.value,
+                'priority': complaint.priority.value,
+                'status': complaint.status.value,
+                'created_at': complaint.created_at.isoformat(),
+                'resolved_at': complaint.resolved_at.isoformat() if complaint.resolved_at else None,
+                'admin_response': complaint.admin_response,
+                'anonymous_user': anonymous_name,
+                'feedback': complaint.feedback.to_dict() if complaint.feedback else None
+            }
+            anonymized_complaints.append(complaint_data)
+        
+        return jsonify({
+            'success': True,
+            'message': 'Community complaints retrieved successfully',
+            'data': {
+                'complaints': anonymized_complaints,
+                'pagination': {
+                    'page': page,
+                    'per_page': per_page,
+                    'total': complaints.total,
+                    'pages': complaints.pages,
+                    'has_next': complaints.has_next,
+                    'has_prev': complaints.has_prev
+                }
+            }
+        }), 200
         
     except Exception as e:
         return jsonify({
